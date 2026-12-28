@@ -56,22 +56,11 @@ IMAGE_DIR = BASE_DIR / "generated_images"
 IMAGE_COOLDOWN_PATH = BASE_DIR / ".image_cooldowns.json"
 IMAGE_DIR.mkdir(parents=True, exist_ok=True)
 
-IMAGE_MODELS = [
-    "gemini-nano-banana-3",
-    "gemini-3.1-flash-lite-image",
-    "gemini-3.1-flash-image",
-    "gemini-nano-banana-2.1",
-    "gemini-2.5-flash-image",
-]
+IMAGE_MODELS = ["gemini-2.5-flash-image"]
 IMAGE_TIMEOUT_MS = 45000
 
 # Ordered fastest & healthiest first on Free Tier
-TTS_MODELS = [
-    "gemini-3.8-flash-lite-tts",
-    "gemini-3.1-flash-tts-preview",
-    "gemini-3.8-flash-tts",
-    "gemini-2.5-flash-preview-tts",
-]
+TTS_MODELS = ["gemini-3.8-flash-lite-tts", "gemini-3.8-flash-tts"]
 TTS_VOICE = "Puck"
 EDGE_VOICE_EN = "en-IN-PrabhatNeural"
 EDGE_VOICE_HI = "hi-IN-MadhurNeural"
@@ -874,9 +863,13 @@ def answer(query: str, level: str, history: list) -> dict:
             system += " Reference notes: " + " ".join(e["answer"] for e in hits[:3])
         cfg = types.GenerateContentConfig(system_instruction=system, max_output_tokens=2048,
                                           tools=[types.Tool(google_search=types.GoogleSearch())])
-        for model in CHAT_MODELS:
+        plain = types.GenerateContentConfig(
+            system_instruction=system + " Live search is off, so say when facts may be out of date.",
+            max_output_tokens=2048)
+        # Search has its own quota, so retry every model without it before giving up
+        for model, search in [(m, s) for s in (True, False) for m in CHAT_MODELS]:
             try:
-                r = client.models.generate_content(model=model, contents=contents, config=cfg)
+                r = client.models.generate_content(model=model, contents=contents, config=cfg if search else plain)
                 if not r.text:
                     raise RuntimeError("empty response")
                 meta = r.candidates[0].grounding_metadata
@@ -884,7 +877,7 @@ def answer(query: str, level: str, history: list) -> dict:
                         for c in (getattr(meta, "grounding_chunks", None) or []) if c.web][:5]
                 refs += [{"title": f"Google Search: {s}", "url": "https://www.google.com/search?q=" + urllib.parse.quote_plus(s)}
                          for s in (getattr(meta, "web_search_queries", None) or [])[:3]]
-                return {**out, "answer": r.text, "source": f"Gemini AI ({model})", "usedGemini": True, "references": refs}
+                return {**out, "answer": r.text, "source": f"Gemini AI ({model}{'' if search else ', without live search'})", "usedGemini": True, "references": refs}
             except Exception as exc:
                 error = f"{model}: {str(exc)[:200]}"
                 print("[WARN]", error, flush=True)
